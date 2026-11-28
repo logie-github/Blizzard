@@ -1,0 +1,849 @@
+diff --git a/core/src/com/etheller/warsmash/parsers/jass/Jass2.java b/core/src/com/etheller/warsmash/parsers/jass/Jass2.java
+index f19f438..ddb135a 100644
+--- a/core/src/com/etheller/warsmash/parsers/jass/Jass2.java
++++ b/core/src/com/etheller/warsmash/parsers/jass/Jass2.java
+@@ -4101,11 +4101,11 @@ public class Jass2 {
+ 						final int fadeInRate = arguments.get(4).visit(IntegerJassValueVisitor.getInstance());
+ 						final int fadeOutRate = arguments.get(5).visit(IntegerJassValueVisitor.getInstance());
+ 						final UnitSound sound = war3MapViewer.getUiSounds().getSound(soundLabel);
+-						return new HandleJassValue(soundType,
+-								new CSoundFromLabel(sound,
+-										is3D ? war3MapViewer.worldScene.audioContext
+-												: meleeUI.getUiScene().audioContext,
+-										looping, is3D, stopWhenOutOfRange, fadeInRate, fadeOutRate));
++						final CSoundFromLabel created = new CSoundFromLabel(sound,
++								is3D ? war3MapViewer.worldScene.audioContext : meleeUI.getUiScene().audioContext,
++								looping, is3D, stopWhenOutOfRange, fadeInRate, fadeOutRate);
++						war3MapViewer.scriptSounds.add(created);
++						return new HandleJassValue(soundType, created);
+ 					});
+ 			jassProgramVisitor.getJassNativeManager().createNative("CreateSound",
+ 					(arguments, globalScope, triggerScope) -> {
+@@ -4118,11 +4118,11 @@ public class Jass2 {
+ 						final int fadeOutRate = arguments.get(5).visit(IntegerJassValueVisitor.getInstance());
+ 						final String eaxSetting = arguments.get(6).visit(StringJassValueVisitor.getInstance());
+ 						final Sound newSound = UnitSound.createSound(war3MapViewer.mapMpq, fileName);
+-						return new HandleJassValue(soundType,
+-								new CSoundFilename(newSound,
+-										is3D ? war3MapViewer.worldScene.audioContext
+-												: meleeUI.getUiScene().audioContext,
+-										looping, stopWhenOutOfRange, fadeInRate, fadeOutRate, eaxSetting));
++						final CSoundFilename created = new CSoundFilename(newSound,
++								is3D ? war3MapViewer.worldScene.audioContext : meleeUI.getUiScene().audioContext,
++								looping, stopWhenOutOfRange, fadeInRate, fadeOutRate, eaxSetting);
++						war3MapViewer.scriptSounds.add(created);
++						return new HandleJassValue(soundType, created);
+ 					});
+ 			jassProgramVisitor.getJassNativeManager().createNative("SetSoundParamsFromLabel",
+ 					(arguments, globalScope, triggerScope) -> {
+diff --git a/core/src/com/etheller/warsmash/viewer5/handlers/w3x/War3MapViewer.java b/core/src/com/etheller/warsmash/viewer5/handlers/w3x/War3MapViewer.java
+index ec96b3d..75aa41b 100644
+--- a/core/src/com/etheller/warsmash/viewer5/handlers/w3x/War3MapViewer.java
++++ b/core/src/com/etheller/warsmash/viewer5/handlers/w3x/War3MapViewer.java
+@@ -201,6 +201,22 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
+ 	public boolean unitsAndItemsLoaded;
+ 	public MappedData unitsData = new MappedData();
+ 	public MappedData unitMetaData = new MappedData();
++	/** For quicksaves: the file a building footprint or destructable pathing map was loaded from, or null. */
++	public String pathingMapName(final Pixmap pixmap) {
++		for (final Map.Entry<String, Pixmap> entry : this.filePathToPathingMap.entrySet()) {
++			if (entry.getValue() == pixmap) {
++				return entry.getKey();
++			}
++		}
++		return null;
++	}
++
++	public Pixmap pathingMapByName(final String name) {
++		return this.filePathToPathingMap.get(name);
++	}
++
++	/** The sounds the scripts made, in the order they made them: a quicksave names them by place in this list. */
++	public final List<com.etheller.warsmash.viewer5.handlers.w3x.simulation.sound.CSound> scriptSounds = new ArrayList<>();
+ 	public List<RenderWidget> widgets = new ArrayList<>();
+ 	public List<RenderUnit> units = new ArrayList<>();
+ 	public List<RenderEffect> projectiles = new ArrayList<>();
+@@ -239,7 +255,7 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
+ 
+ 	private final DynamicShadowManager dynamicShadowManager = new DynamicShadowManager();
+ 
+-	private final Random seededRandom = new Random(1337L);
++	private final Random seededRandom = new com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimRandom(1337L);
+ 
+ 	private final Map<String, Pixmap> filePathToPathingMap = new HashMap<>();
+ 
+@@ -1172,64 +1188,121 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
+ 						angle, buildingPathingPixelMap);
+ 				unitX = simulationUnit.getX();
+ 				unitY = simulationUnit.getY();
+-				if (!renderUnitType.isAllowCustomTeamColor() || (customTeamColor == -1)) {
+-					if (renderUnitType.getTeamColor() != -1) {
+-						customTeamColor = renderUnitType.getTeamColor();
+-					}
+-					else {
+-						customTeamColor = this.simulation.getPlayer(playerIndex).getColor();
+-					}
+-				}
+-				final float unitZ = Math.max(getWalkableRenderHeight(unitX, unitY),
+-						War3MapViewer.this.terrain.getGroundHeight(unitX, unitY)) + simulationUnit.getFlyHeight();
+-
+-				final String texturePath = renderUnitType.getUberSplat();
+-				final float s = renderUnitType.getUberSplatScaleValue();
+-				if (texturePath != null) {
+-					if (this.unitsReady) {
+-						buildingUberSplatDynamicIngame = addUberSplatIngame(unitX, unitY, texturePath, s);
+-					}
+-					else {
+-						if (!this.terrain.splats.containsKey(texturePath)) {
+-							this.terrain.splats.put(texturePath, new Splat());
+-						}
+-						final float x = unitX;
+-						final float y = unitY;
+-						buildingUberSplat = this.terrain.splats.get(texturePath);
+-						buildingUberSplat.locations.add(new float[] { x - s, y - s, x + s, y + s, 1 });
+-					}
+-				}
++				createRenderUnitPeer(simulationUnit, renderUnitType, unitX, unitY, customTeamColor);
++				return simulationUnit;
+ 
+-				final String buildingShadow = renderUnitType.getBuildingShadow();
+-				if (buildingShadow != null) {
+-					buildingShadowInstance = this.terrain.addShadow(buildingShadow, unitX, unitY);
+-				}
++			}
++		}
++		return null;
++	}
+ 
+-				final RenderUnit renderUnit = new RenderUnit(this, unitX, unitY, unitZ, customTeamColor, simulationUnit,
+-						renderUnitType, buildingShadowInstance, this.selectionCircleScaleFactor,
+-						renderUnitType.getAnimationWalkSpeed(), renderUnitType.getAnimationRunSpeed(),
+-						renderUnitType.getScalingValue());
+-				this.unitToRenderPeer.put(simulationUnit, renderUnit);
+-				this.widgets.add(renderUnit);
+-				this.units.add(renderUnit);
+-				renderUnit.shadow = createUnitShadow(renderUnitType.getRenderShadowType(), unitX, unitY);
+-				if (buildingUberSplat != null) {
+-					buildingUberSplat.unitMapping.add(new Consumer<SplatModel.SplatMover>() {
++	/**
++	 * The render peer of a simulation unit: its model, shadow, building footprint splat and selection circle. Called when the
++	 * unit is created and again for every unit after a quickload, which builds the peers anew.
++	 */
++	private RenderUnit createRenderUnitPeer(final CUnit simulationUnit, final RenderUnitType renderUnitType, float unitX,
++			float unitY, int customTeamColor) {
++		final int playerIndex = simulationUnit.getPlayerIndex();
++		Splat buildingUberSplat = null;
++		SplatMover buildingUberSplatDynamicIngame = null;
++		BuildingShadow buildingShadowInstance = null;
++		if (!renderUnitType.isAllowCustomTeamColor() || (customTeamColor == -1)) {
++			if (renderUnitType.getTeamColor() != -1) {
++				customTeamColor = renderUnitType.getTeamColor();
++			}
++			else {
++				customTeamColor = this.simulation.getPlayer(playerIndex).getColor();
++			}
++		}
++		final float unitZ = Math.max(getWalkableRenderHeight(unitX, unitY),
++				War3MapViewer.this.terrain.getGroundHeight(unitX, unitY)) + simulationUnit.getFlyHeight();
+ 
+-						@Override
+-						public void accept(final SplatMover t) {
+-							renderUnit.uberSplat = t;
+-						}
+-					});
++		final String texturePath = renderUnitType.getUberSplat();
++		final float s = renderUnitType.getUberSplatScaleValue();
++		if (texturePath != null) {
++			if (this.unitsReady) {
++				buildingUberSplatDynamicIngame = addUberSplatIngame(unitX, unitY, texturePath, s);
++			}
++			else {
++				if (!this.terrain.splats.containsKey(texturePath)) {
++					this.terrain.splats.put(texturePath, new Splat());
+ 				}
+-				if (buildingUberSplatDynamicIngame != null) {
+-					renderUnit.uberSplat = buildingUberSplatDynamicIngame;
++				final float x = unitX;
++				final float y = unitY;
++				buildingUberSplat = this.terrain.splats.get(texturePath);
++				buildingUberSplat.locations.add(new float[] { x - s, y - s, x + s, y + s, 1 });
++			}
++		}
++
++		final String buildingShadow = renderUnitType.getBuildingShadow();
++		if (buildingShadow != null) {
++			buildingShadowInstance = this.terrain.addShadow(buildingShadow, unitX, unitY);
++		}
++
++		final RenderUnit renderUnit = new RenderUnit(this, unitX, unitY, unitZ, customTeamColor, simulationUnit,
++				renderUnitType, buildingShadowInstance, this.selectionCircleScaleFactor,
++				renderUnitType.getAnimationWalkSpeed(), renderUnitType.getAnimationRunSpeed(),
++				renderUnitType.getScalingValue());
++		this.unitToRenderPeer.put(simulationUnit, renderUnit);
++		this.widgets.add(renderUnit);
++		this.units.add(renderUnit);
++		renderUnit.shadow = createUnitShadow(renderUnitType.getRenderShadowType(), unitX, unitY);
++		if (buildingUberSplat != null) {
++			buildingUberSplat.unitMapping.add(new Consumer<SplatModel.SplatMover>() {
++
++				@Override
++				public void accept(final SplatMover t) {
++					renderUnit.uberSplat = t;
+ 				}
+-				return simulationUnit;
++			});
++		}
++		if (buildingUberSplatDynamicIngame != null) {
++			renderUnit.uberSplat = buildingUberSplatDynamicIngame;
++		}
++		return renderUnit;
++	}
+ 
++	/**
++	 * After a quickload: the render peers of units and items are made anew from the loaded simulation, since a loaded
++	 * unit is a new object that the old peers do not know. Models are loaded already, so this only builds instances.
++	 */
++	public void rebuildUnitAndItemPeersAfterLoad() {
++		for (final RenderUnit renderUnit : new ArrayList<>(this.units)) {
++			this.widgets.remove(renderUnit);
++			this.units.remove(renderUnit);
++			this.worldScene.removeInstance(renderUnit.instance);
++			renderUnit.onRemove(this);
++		}
++		this.unitToRenderPeer.clear();
++		for (final RenderItem renderItem : new ArrayList<>(this.itemToRenderPeer.values())) {
++			this.widgets.remove(renderItem);
++			this.worldScene.removeInstance(renderItem.instance);
++			if (renderItem.shadow != null) {
++				renderItem.shadow.destroy(Gdx.gl30, this.terrain.centerOffset);
++				renderItem.shadow = null;
++			}
++		}
++		this.itemToRenderPeer.clear();
++		this.selected.clear();
++		this.mouseHighlightWidgets.clear();
++		for (final CUnit simulationUnit : this.simulation.getUnitsIncludingNew()) {
++			final RenderUnitType renderUnitType = this.renderUnitTypeData.get(simulationUnit.getTypeId());
++			if ((renderUnitType != null) && !simulationUnit.isRemovedFromGame()) {
++				createRenderUnitPeer(simulationUnit, renderUnitType, simulationUnit.getX(), simulationUnit.getY(), -1);
++			}
++		}
++		for (final CItem simulationItem : this.simulation.getItems()) {
++			final RenderItemType renderItemType = this.renderItemTypeData.get(simulationItem.getTypeId());
++			if (renderItemType != null) {
++				final float x = simulationItem.getX();
++				final float y = simulationItem.getY();
++				final float z = Math.max(getWalkableRenderHeight(x, y), this.terrain.getGroundHeight(x, y));
++				final RenderItem renderItem = new RenderItem(this, renderItemType, x, y, z, 0, simulationItem);
++				this.widgets.add(renderItem);
++				this.itemToRenderPeer.put(simulationItem, renderItem);
++				renderItem.shadow = createUnitShadow(renderItemType.getRenderShadowType(), x, y);
+ 			}
+ 		}
+-		return null;
+ 	}
+ 
+ 	private SplatMover createUnitShadow(RenderShadowType renderShadowType, float unitX, float unitY) {
+diff --git a/core/src/com/etheller/warsmash/viewer5/handlers/w3x/save/QuickSave.java b/core/src/com/etheller/warsmash/viewer5/handlers/w3x/save/QuickSave.java
+new file mode 100644
+index 0000000..53dfa2e
+--- /dev/null
++++ b/core/src/com/etheller/warsmash/viewer5/handlers/w3x/save/QuickSave.java
+@@ -0,0 +1,68 @@
++package com.etheller.warsmash.viewer5.handlers.w3x.save;
++
++import java.io.ByteArrayInputStream;
++import java.io.ByteArrayOutputStream;
++import java.io.DataInputStream;
++import java.io.DataOutputStream;
++import java.io.IOException;
++
++import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
++
++/**
++ * A quicksave: the running game's state as bytes, and the same state put back into the running game. The map is already
++ * started when a quicksave is loaded (its terrain, models and data are loaded once); loading replaces the simulation's
++ * state in place. See {@link QuickSaveRules} for what is stored.
++ */
++public final class QuickSave {
++	private static final int MAGIC = 0x51534156;
++	private static final int FORMAT_VERSION = 1;
++
++	/** What the last snapshot left out, as "Holder.field -> class" with counts (for the rig). */
++	public static java.util.Map<String, Integer> lastDropped = new java.util.TreeMap<>();
++
++	private QuickSave() {
++	}
++
++	/** The state of [viewer]'s game now. Call between simulation steps. */
++	public static byte[] snapshot(final War3MapViewer viewer) throws IOException {
++		viewer.simulation.finishPathfinding();
++		final QuickSaveRules rules = new QuickSaveRules(viewer);
++		final SavedObjectGraph.Bytes body = new SavedObjectGraph.Bytes(1 << 20);
++		final SavedObjectGraph.BytesData bodyOut = new SavedObjectGraph.BytesData(body);
++		final SavedObjectGraph.Writer writer = new SavedObjectGraph.Writer(rules, bodyOut);
++		writer.writeRoot(viewer.simulation);
++		lastDropped = rules.droppedReport();
++		final SavedObjectGraph.Bytes table = writer.finishTableBytes();
++		final ByteArrayOutputStream file = new ByteArrayOutputStream(body.size() + table.size() + 64);
++		final DataOutputStream out = new DataOutputStream(file);
++		out.writeInt(MAGIC);
++		out.writeInt(FORMAT_VERSION);
++		out.writeInt(viewer.simulation.getGameTurnTick());
++		out.writeInt(table.size());
++		table.writeTo(out);
++		out.writeInt(body.size());
++		body.writeTo(out);
++		out.flush();
++		return file.toByteArray();
++	}
++
++	/** Puts [saved] back into [viewer]'s running game. Call between simulation steps. */
++	public static void restore(final War3MapViewer viewer, final byte[] saved) throws IOException {
++		final DataInputStream in = new DataInputStream(new ByteArrayInputStream(saved));
++		if ((in.readInt() != MAGIC) || (in.readInt() != FORMAT_VERSION)) {
++			throw new IOException("Not a quicksave of this version");
++		}
++		in.readInt();
++		final byte[] table = new byte[in.readInt()];
++		in.readFully(table);
++		final int bodySize = in.readInt();
++		final byte[] body = new byte[bodySize];
++		in.readFully(body);
++		final QuickSaveRules rules = new QuickSaveRules(viewer);
++		final SavedObjectGraph.Reader reader = new SavedObjectGraph.Reader(rules, table,
++				new DataInputStream(new ByteArrayInputStream(body)));
++		viewer.simulation.clearPathfinding();
++		reader.readRoot();
++		viewer.rebuildUnitAndItemPeersAfterLoad();
++	}
++}
+diff --git a/core/src/com/etheller/warsmash/viewer5/handlers/w3x/save/QuickSaveRules.java b/core/src/com/etheller/warsmash/viewer5/handlers/w3x/save/QuickSaveRules.java
+new file mode 100644
+index 0000000..ac97994
+--- /dev/null
++++ b/core/src/com/etheller/warsmash/viewer5/handlers/w3x/save/QuickSaveRules.java
+@@ -0,0 +1,309 @@
++package com.etheller.warsmash.viewer5.handlers.w3x.save;
++
++import java.util.ArrayList;
++import java.util.HashMap;
++import java.util.List;
++import java.util.IdentityHashMap;
++import java.util.Map;
++import java.util.TreeMap;
++import java.util.concurrent.ConcurrentHashMap;
++
++import com.etheller.interpreter.ast.execution.instruction.JassInstruction;
++import com.etheller.interpreter.ast.function.NativeJassFunction;
++import com.etheller.interpreter.ast.function.UserJassFunction;
++import com.etheller.interpreter.ast.scope.GlobalScope;
++import com.etheller.interpreter.ast.scope.GlobalScopeAssignable;
++import com.etheller.interpreter.ast.value.JassType;
++import com.etheller.warsmash.parsers.jass.JassAIEnvironment;
++import com.etheller.warsmash.util.War3ID;
++import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
++import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
++import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItemType;
++import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructableType;
++import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
++import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
++import com.etheller.warsmash.viewer5.handlers.w3x.simulation.sound.CSound;
++import com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.CPathfindingProcessor;
++import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitType;
++import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUpgradeType;
++import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.CAbilityType;
++
++/**
++ * What belongs to a quicksave. The map's own data (unit, item, ability, upgrade and destructable types, the data tables,
++ * the gameplay constants) is built the same way each time the map starts, so it is found again by name; the long-lived
++ * objects of the running game (the simulation, its players, the pathing grid and the world's collision trees) are found
++ * by name too and have their fields put back in place; what only draws the game (render peers, models, frames, sounds,
++ * windows) is left out and set up again after loading.
++ */
++final class QuickSaveRules implements SavedObjectGraph.Rules {
++	private static final String[] DROPPED_PREFIXES = { "com.etheller.warsmash.viewer5.handlers.w3x.rendersim.",
++			"com.etheller.warsmash.viewer5.handlers.w3x.ui.", "com.etheller.warsmash.viewer5.handlers.mdx.",
++			"com.etheller.warsmash.parsers.fdf.", "com.etheller.warsmash.units.", "com.etheller.warsmash.viewer5.gl.",
++			"com.badlogic.gdx.graphics.", "com.badlogic.gdx.audio.", "com.badlogic.gdx.utils.viewport.",
++			"com.badlogic.gdx.backends.", "org.lwjgl.", "com.etheller.warsmash.viewer5.Scene",
++			"com.etheller.warsmash.viewer5.ModelInstance", "com.etheller.warsmash.viewer5.Model",
++			"com.etheller.warsmash.audio", "com.etheller.warsmash.datasources.",
++			"com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.CPathfindingPool",
++			"com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.CPathfindingProcessor",
++			"com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer",
++			// the script environment (natives, windows) is the running game's own
++			"com.etheller.warsmash.parsers.jass.Jass2", "com.etheller.warsmash.parsers.jass.LauncherNatives",
++			"com.etheller.warsmash.parsers.jass.AINatives", "com.etheller.interpreter.ast.debug.",
++			"com.etheller.interpreter.ast.util.JassProgram$", "java.lang.Thread", "java.util.concurrent.Thread" };
++
++	private static final Map<Class<?>, Boolean> DROPPED_CLASSES = new ConcurrentHashMap<>();
++
++	private final War3MapViewer viewer;
++	private final CSimulation simulation;
++	private final Map<Object, String> inPlaceNames = new IdentityHashMap<>();
++	private final Map<String, Object> inPlaceObjects = new HashMap<>();
++	private final Map<String, Integer> droppedReport = new TreeMap<>();
++	private final List<GlobalScope> scopes = new ArrayList<>();
++	private final Map<Object, Integer> soundIndex = new IdentityHashMap<>();
++	private final Map<Object, String> pixmapNames = new IdentityHashMap<>() {
++		@Override
++		public String get(final Object key) {
++			String name = super.get(key);
++			if ((name == null) && !containsKey(key)) {
++				name = QuickSaveRules.this.viewer.pathingMapName((com.badlogic.gdx.graphics.Pixmap) key);
++				put(key, name);
++			}
++			return name;
++		}
++	};
++	// the compiled scripts: instructions, functions, natives and types, found again by their place in the program
++	private final Map<Object, String> programNames = new IdentityHashMap<>();
++
++	QuickSaveRules(final War3MapViewer viewer) {
++		this.viewer = viewer;
++		this.simulation = viewer.simulation;
++		inPlace(this.simulation, "simulation");
++		inPlace(this.simulation.getPathingGrid(), "pathing");
++		inPlace(this.simulation.getWorldCollision(), "collision");
++		inPlace(this.simulation.getHandleIdAllocator(), "handles");
++		inPlace(this.simulation.getSeededRandom(), "random");
++		for (int i = 0; i < viewer.scriptSounds.size(); i++) {
++			this.soundIndex.put(viewer.scriptSounds.get(i), i);
++			this.inPlaceNames.put(viewer.scriptSounds.get(i), "sound:" + i);
++		}
++		inPlace(this.simulation.getQuestLog(), "questLog");
++		for (int i = 0; i < this.simulation.getPlayers().size(); i++) {
++			final CPlayer player = this.simulation.getPlayer(i);
++			inPlace(player, "player:" + i);
++			final JassAIEnvironment ai = player.getAiScript();
++			if (ai != null) {
++				inPlace(ai, "ai:" + i);
++				inPlace(ai.getProgram(), "aiProgram:" + i);
++				this.scopes.add(ai.getGlobalScope());
++			}
++		}
++		if (this.simulation.getGlobalScope() != null) {
++			this.scopes.add(0, this.simulation.getGlobalScope());
++		}
++		for (int i = 0; i < this.scopes.size(); i++) {
++			final GlobalScope scope = this.scopes.get(i);
++			inPlace(scope, "scope:" + i);
++			final List<GlobalScopeAssignable> globals = scope.getIndexedGlobals();
++			for (int g = 0; g < globals.size(); g++) {
++				inPlace(globals.get(g), "g:" + i + ":" + g);
++			}
++			final List<JassInstruction> instructions = scope.getInstructions();
++			for (int n = 0; n < instructions.size(); n++) {
++				this.programNames.put(instructions.get(n), "ins:" + i + ":" + n);
++			}
++			for (final Map.Entry<String, UserJassFunction> function : scope.getFunctionDefinitions().entrySet()) {
++				this.programNames.put(function.getValue(), "uf:" + i + ":" + function.getKey());
++			}
++			final List<NativeJassFunction> natives = scope.getIndexedNativeFunctions();
++			for (int n = 0; n < natives.size(); n++) {
++				this.programNames.put(natives.get(n), "nf:" + i + ":" + n);
++			}
++			for (final Map.Entry<String, JassType> type : scope.getTypes().entrySet()) {
++				this.programNames.putIfAbsent(type.getValue(), "ty:" + i + ":" + type.getKey());
++			}
++		}
++	}
++
++	private void inPlace(final Object object, final String name) {
++		if (object != null) {
++			this.inPlaceNames.put(object, name);
++			this.inPlaceObjects.put(name, object);
++		}
++	}
++
++	@Override
++	public String externalName(final Object object) {
++		final String inPlace = this.inPlaceNames.get(object);
++		if (inPlace != null) {
++			return inPlace;
++		}
++		final String program = this.programNames.get(object);
++		if (program != null) {
++			return program;
++		}
++		if (object instanceof CDestructable) {
++			// the map's destructables (the trees) keep their objects, and with them their render peers (a thousand of
++			// them): the saved state is put back into the one with the same handle id. Units and items are made anew.
++			return "w:" + ((CDestructable) object).getHandleId();
++		}
++		if (object instanceof com.badlogic.gdx.graphics.Pixmap) {
++			final String pixmap = this.pixmapNames.get(object);
++			if (pixmap != null) {
++				return "pix:" + pixmap;
++			}
++		}
++		if (object instanceof CSound) {
++			final Integer sound = this.soundIndex.get(object);
++			if (sound != null) {
++				return "sound:" + sound;
++			}
++		}
++		if (object == CPathfindingProcessor.GridMapping.CELLS) {
++			return "gridMapping:cells";
++		}
++		if (object == CPathfindingProcessor.GridMapping.CORNERS) {
++			return "gridMapping:corners";
++		}
++		if (object == this.simulation.getUnitData()) {
++			return "unitData";
++		}
++		if (object == this.simulation.getAbilityData()) {
++			return "abilityData";
++		}
++		if (object == this.simulation.getItemData()) {
++			return "itemData";
++		}
++		if (object == this.simulation.getDestructableData()) {
++			return "destructableData";
++		}
++		if (object == this.simulation.getUpgradeData()) {
++			return "upgradeData";
++		}
++		if (object == this.simulation.getGameplayConstants()) {
++			return "gameplayConstants";
++		}
++		if (object instanceof CUnitType) {
++			return "ut:" + ((CUnitType) object).getTypeId().asStringValue();
++		}
++		if (object instanceof CItemType) {
++			return "it:" + ((CItemType) object).getTypeId().asStringValue();
++		}
++		if (object instanceof CUpgradeType) {
++			return "up:" + ((CUpgradeType) object).getTypeId().asStringValue();
++		}
++		if (object instanceof CAbilityType) {
++			return "at:" + ((CAbilityType<?>) object).getAlias().asStringValue();
++		}
++		return null;
++	}
++
++	@Override
++	public Object resolveExternal(final String name) {
++		final Object inPlace = this.inPlaceObjects.get(name);
++		if (inPlace != null) {
++			return inPlace;
++		}
++		if (name.startsWith("ins:") || name.startsWith("uf:") || name.startsWith("nf:") || name.startsWith("ty:")) {
++			final int first = name.indexOf(':');
++			final int second = name.indexOf(':', first + 1);
++			final GlobalScope scope = this.scopes.get(Integer.parseInt(name.substring(first + 1, second)));
++			final String rest = name.substring(second + 1);
++			switch (name.substring(0, first)) {
++			case "ins":
++				return scope.getInstructions().get(Integer.parseInt(rest));
++			case "uf":
++				return scope.getFunctionDefinitions().get(rest);
++			case "nf":
++				return scope.getIndexedNativeFunctions().get(Integer.parseInt(rest));
++			default:
++				return scope.getTypes().get(rest);
++			}
++		}
++		if (name.startsWith("w:")) {
++			return this.simulation.getWidget(Integer.parseInt(name.substring(2)));
++		}
++		if (name.startsWith("pix:")) {
++			return this.viewer.pathingMapByName(name.substring(4));
++		}
++		if (name.startsWith("sound:")) {
++			final int index = Integer.parseInt(name.substring(6));
++			return index < this.viewer.scriptSounds.size() ? this.viewer.scriptSounds.get(index) : null;
++		}
++		switch (name) {
++		case "gridMapping:cells":
++			return CPathfindingProcessor.GridMapping.CELLS;
++		case "gridMapping:corners":
++			return CPathfindingProcessor.GridMapping.CORNERS;
++		case "unitData":
++			return this.simulation.getUnitData();
++		case "abilityData":
++			return this.simulation.getAbilityData();
++		case "itemData":
++			return this.simulation.getItemData();
++		case "destructableData":
++			return this.simulation.getDestructableData();
++		case "upgradeData":
++			return this.simulation.getUpgradeData();
++		case "gameplayConstants":
++			return this.simulation.getGameplayConstants();
++		default:
++			break;
++		}
++		final int colon = name.indexOf(':');
++		if (colon > 0) {
++			final War3ID id = War3ID.fromString(name.substring(colon + 1));
++			switch (name.substring(0, colon)) {
++			case "ut":
++				return this.simulation.getUnitData().getUnitType(id);
++			case "it":
++				return this.simulation.getItemData().getItemType(id);
++			case "up":
++				return this.simulation.getUpgradeData().getType(id);
++			case "at":
++				return this.simulation.getAbilityData().getAbilityType(id);
++			default:
++				break;
++			}
++		}
++		return null;
++	}
++
++	@Override
++	public boolean isInPlace(final Object object) {
++		return this.inPlaceNames.containsKey(object) || (object instanceof CDestructable);
++	}
++
++	@Override
++	public boolean isDropped(final Object object) {
++		return DROPPED_CLASSES.computeIfAbsent(object.getClass(), type -> {
++			if (type.isEnum() || ((type.getSuperclass() != null) && type.getSuperclass().isEnum())) {
++				return false;
++			}
++			final String name = type.getName();
++			if (name.contains("$$Lambda")) {
++				return true;
++			}
++			for (final String prefix : DROPPED_PREFIXES) {
++				if (name.startsWith(prefix)) {
++					return true;
++				}
++			}
++			return false;
++		});
++	}
++
++	@Override
++	public Object replace(final Object object) {
++		return object;
++	}
++
++	@Override
++	public void reportDropped(final Class<?> holder, final String field, final Object object) {
++		this.droppedReport.merge(holder.getSimpleName() + "." + field + " -> " + object.getClass().getSimpleName(), 1,
++				Integer::sum);
++	}
++
++	Map<String, Integer> droppedReport() {
++		return this.droppedReport;
++	}
++}
+diff --git a/core/src/com/etheller/warsmash/viewer5/handlers/w3x/save/SavedObjectGraph.java b/core/src/com/etheller/warsmash/viewer5/handlers/w3x/save/SavedObjectGraph.java
+index 9a0cc52..3d5bc8e 100644
+--- a/core/src/com/etheller/warsmash/viewer5/handlers/w3x/save/SavedObjectGraph.java
++++ b/core/src/com/etheller/warsmash/viewer5/handlers/w3x/save/SavedObjectGraph.java
+@@ -98,6 +98,26 @@ public final class SavedObjectGraph {
+ 		void reportDropped(Class<?> holder, String field, Object object);
+ 	}
+ 
++	/**
++	 * Fields (declaring class and name) that are never stored: the compiled script program of a scope, which the loading
++	 * game has built the same way, and what it builds from it.
++	 */
++	private static final Set<String> SKIPPED_FIELDS = new HashSet<>(Arrays.asList(
++			"com.etheller.interpreter.ast.scope.GlobalScope#instructions",
++			"com.etheller.interpreter.ast.scope.GlobalScope#globals",
++			"com.etheller.interpreter.ast.scope.GlobalScope#fastGlobals",
++			"com.etheller.interpreter.ast.scope.GlobalScope#functionNameToDefinition",
++			"com.etheller.interpreter.ast.scope.GlobalScope#functionNameToInstructionPtr",
++			"com.etheller.interpreter.ast.scope.GlobalScope#functionNameToNativeId",
++			"com.etheller.interpreter.ast.scope.GlobalScope#indexedNativeFunctions",
++			"com.etheller.interpreter.ast.scope.GlobalScope#types",
++			"com.etheller.interpreter.ast.scope.GlobalScope#modules",
++			"com.etheller.interpreter.ast.scope.GlobalScope#handleTypeSuperTypeLoadingVisitor",
++			"com.etheller.interpreter.ast.scope.GlobalScope#jassStack",
++			"com.etheller.interpreter.ast.scope.GlobalScope#debug",
++			"com.etheller.interpreter.ast.scope.GlobalScope#handleType",
++			"com.etheller.interpreter.ast.scope.GlobalScope#lastGlobalsBlockEndInstructionPtr"));
++
+ 	private static List<Field> fieldsOf(final Class<?> type) {
+ 		List<Field> fields = FIELDS.get(type);
+ 		if (fields == null) {
+@@ -106,7 +126,8 @@ public final class SavedObjectGraph {
+ 					.getSuperclass()) {
+ 				for (final Field field : current.getDeclaredFields()) {
+ 					final int modifiers = field.getModifiers();
+-					if (!Modifier.isStatic(modifiers) && (field.getAnnotation(SavedTransient.class) == null)) {
++					if (!Modifier.isStatic(modifiers) && (field.getAnnotation(SavedTransient.class) == null)
++							&& !SKIPPED_FIELDS.contains(current.getName() + "#" + field.getName())) {
+ 						field.setAccessible(true);
+ 						fields.add(field);
+ 					}
+@@ -1627,19 +1648,8 @@ public final class SavedObjectGraph {
+ 	 */
+ 	private static final Map<String, String> FORMER_CLASS_NAMES_BEFORE_NAMED_TIMER_EVENT = new HashMap<>();
+ 	private static final Map<String, String> FORMER_CLASS_NAMES_SINCE_NAMED_TIMER_EVENT = new HashMap<>();
+-	static {
+-		final String observerTimer = "com.etheller.warsmash.parsers.jass.PlayerNatives$ObserverTimer";
+-		final String tickEvent = "com.etheller.warsmash.parsers.jass.TriggerNatives$TickEventRegistration";
+-		final String unitTickEvent = "com.etheller.warsmash.parsers.jass.TriggerNatives$UnitTickEventRegistration";
+-		FORMER_CLASS_NAMES_BEFORE_NAMED_TIMER_EVENT.put(COMMON_ENVIRONMENT + "8",
+-				"com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimerExpireTriggerEvent");
+-		FORMER_CLASS_NAMES_BEFORE_NAMED_TIMER_EVENT.put(COMMON_ENVIRONMENT + "9", observerTimer);
+-		FORMER_CLASS_NAMES_BEFORE_NAMED_TIMER_EVENT.put(COMMON_ENVIRONMENT + "14", tickEvent);
+-		FORMER_CLASS_NAMES_BEFORE_NAMED_TIMER_EVENT.put(COMMON_ENVIRONMENT + "15", unitTickEvent);
+-		FORMER_CLASS_NAMES_SINCE_NAMED_TIMER_EVENT.put(COMMON_ENVIRONMENT + "8", observerTimer);
+-		FORMER_CLASS_NAMES_SINCE_NAMED_TIMER_EVENT.put(COMMON_ENVIRONMENT + "13", tickEvent);
+-		FORMER_CLASS_NAMES_SINCE_NAMED_TIMER_EVENT.put(COMMON_ENVIRONMENT + "14", unitTickEvent);
+-	}
++	// Blizzard launcher: the fork's renumbering of anonymous classes does not apply to this engine; its saves are read by the
++	// build that wrote them, so the two tables stay empty.
+ 
+ 	/** A saved class name as the engines of that save format meant it; others are left as they are. */
+ 	static String classNameInFormat(final String savedName, final int formatVersion) {
+diff --git a/core/src/com/etheller/warsmash/viewer5/handlers/w3x/simulation/CSimulation.java b/core/src/com/etheller/warsmash/viewer5/handlers/w3x/simulation/CSimulation.java
+index 21e4322..00888e0 100644
+--- a/core/src/com/etheller/warsmash/viewer5/handlers/w3x/simulation/CSimulation.java
++++ b/core/src/com/etheller/warsmash/viewer5/handlers/w3x/simulation/CSimulation.java
+@@ -158,6 +158,7 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings {
+ 	private boolean fogEnabled = true;
+ 	private final List<Runnable> postUpdateCallbacks = new ArrayList<>();
+ 	private final List<Runnable> runningPostUpdateCallbacks = new ArrayList<>();
++	private static final boolean DETERMINISTIC_PATHFINDING = Boolean.getBoolean("warsmash.deterministicPathing");
+ 	private final CPathfindingPool pathfindingPool;
+ 
+ 	public CSimulation(final War3MapConfig config, final int mapVersion, final DataTable miscData,
+@@ -586,7 +587,21 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings {
+ 	 * once in one step in three takes the stutter out of crowds that all start walking at the same moment, and
+ 	 * finds paths as soon as the old way did.
+ 	 */
+-	public void updatePathfinding(final long budgetNanos) {
++	/** Quicksave: no search is left waiting. */
++	public void finishPathfinding() {
++		this.pathfindingPool.finishAll(this);
++	}
++
++	/** Quickload: the searches that were waiting belonged to the game that was replaced. */
++	public void clearPathfinding() {
++		this.pathfindingPool.clearAll();
++	}
++
++	public void updatePathfinding(long budgetNanos) {
++		if (DETERMINISTIC_PATHFINDING) {
++			// the rig's saves test: every search finishes inside its step, so routes arrive on the same ticks every run
++			budgetNanos = Long.MAX_VALUE / 4;
++		}
+ 		this.pathfindingRanSinceStep = true;
+ 		final long start = System.nanoTime();
+ 		this.pathfindingPool.run(this, budgetNanos);
+diff --git a/core/src/com/etheller/warsmash/viewer5/handlers/w3x/simulation/pathing/CPathfindingPool.java b/core/src/com/etheller/warsmash/viewer5/handlers/w3x/simulation/pathing/CPathfindingPool.java
+index 2fcf8a5..d7d42e1 100644
+--- a/core/src/com/etheller/warsmash/viewer5/handlers/w3x/simulation/pathing/CPathfindingPool.java
++++ b/core/src/com/etheller/warsmash/viewer5/handlers/w3x/simulation/pathing/CPathfindingPool.java
+@@ -66,6 +66,20 @@ public final class CPathfindingPool {
+ 		}
+ 	}
+ 
++	/** Quicksave: every search waiting is worked to its end and its route handed over, so none is in flight when saving. */
++	public void finishAll(final CSimulation simulation) {
++		while (hasWork()) {
++			run(simulation, Long.MAX_VALUE / 4);
++		}
++	}
++
++	/** Quickload: forgets the searches waiting; the loaded behaviors ask again for what they still need. */
++	public void clearAll() {
++		for (final CPathfindingProcessor worker : this.workers) {
++			worker.clearJobs();
++		}
++	}
++
+ 	public boolean hasWork() {
+ 		for (final CPathfindingProcessor worker : this.workers) {
+ 			if (worker.hasWork()) {
+diff --git a/core/src/com/etheller/warsmash/viewer5/handlers/w3x/simulation/pathing/CPathfindingProcessor.java b/core/src/com/etheller/warsmash/viewer5/handlers/w3x/simulation/pathing/CPathfindingProcessor.java
+index e1a4143..42e3fe5 100644
+--- a/core/src/com/etheller/warsmash/viewer5/handlers/w3x/simulation/pathing/CPathfindingProcessor.java
++++ b/core/src/com/etheller/warsmash/viewer5/handlers/w3x/simulation/pathing/CPathfindingProcessor.java
+@@ -409,6 +409,14 @@ public class CPathfindingProcessor {
+ 	}
+ 
+ 	/** Whether a job is waiting or half done. */
++	/** Quickload: the searches waiting were asked for by behaviors that are gone. */
++	public void clearJobs() {
++		this.moveQueue.clear();
++		if (this.deferred != null) {
++			this.deferred = new java.util.ArrayList<>();
++		}
++	}
++
+ 	public boolean hasWork() {
+ 		return !this.moveQueue.isEmpty();
+ 	}
+diff --git a/core/src/com/etheller/warsmash/viewer5/handlers/w3x/simulation/util/SimRandom.java b/core/src/com/etheller/warsmash/viewer5/handlers/w3x/simulation/util/SimRandom.java
+new file mode 100644
+index 0000000..e4da633
+--- /dev/null
++++ b/core/src/com/etheller/warsmash/viewer5/handlers/w3x/simulation/util/SimRandom.java
+@@ -0,0 +1,30 @@
++package com.etheller.warsmash.viewer5.handlers.w3x.simulation.util;
++
++import java.util.Random;
++
++/**
++ * The game's random numbers: java.util.Random's generator (the same numbers for the same seed) with its state in a field
++ * of its own, so a quicksave can store it and put it back into the generator that every part of the game holds.
++ */
++public class SimRandom extends Random {
++	private static final long MULTIPLIER = 0x5DEECE66DL;
++	private static final long ADDEND = 0xBL;
++	private static final long MASK = (1L << 48) - 1;
++	// no initializer: Random's constructor sets the seed through setSeed before this class's initializers would run
++	private long state;
++
++	public SimRandom(final long seed) {
++		super(seed);
++	}
++
++	@Override
++	public synchronized void setSeed(final long seed) {
++		this.state = (seed ^ MULTIPLIER) & MASK;
++	}
++
++	@Override
++	protected synchronized int next(final int bits) {
++		this.state = ((this.state * MULTIPLIER) + ADDEND) & MASK;
++		return (int) (this.state >>> (48 - bits));
++	}
++}
+diff --git a/jassparser/src/com/etheller/interpreter/ast/scope/GlobalScope.java b/jassparser/src/com/etheller/interpreter/ast/scope/GlobalScope.java
+index 5a65d5f..6c8a771 100644
+--- a/jassparser/src/com/etheller/interpreter/ast/scope/GlobalScope.java
++++ b/jassparser/src/com/etheller/interpreter/ast/scope/GlobalScope.java
+@@ -98,6 +98,31 @@ public final class GlobalScope {
+ 		registerPrimitiveType(JassType.ANY_STRUCT_TYPE);
+ 	}
+ 
++	/** For saved games: the compiled program (never changes once the scripts are loaded). */
++	public List<JassInstruction> getInstructions() {
++		return this.instructions;
++	}
++
++	public List<GlobalScopeAssignable> getIndexedGlobals() {
++		return this.indexedGlobals;
++	}
++
++	public Map<String, UserJassFunction> getFunctionDefinitions() {
++		return this.functionNameToDefinition;
++	}
++
++	public List<NativeJassFunction> getIndexedNativeFunctions() {
++		return this.indexedNativeFunctions;
++	}
++
++	public Map<String, JassType> getTypes() {
++		return this.types;
++	}
++
++	public List<JassThread> getThreads() {
++		return this.threads;
++	}
++
+ 	public Deque<JassStackElement> getJassStack() {
+ 		return this.jassStack;
+ 	}
