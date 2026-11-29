@@ -253,7 +253,7 @@ scripts/build-tools.sh        # innoextract and blizzard-legacy-dl into app/tool
 
 blizzard-legacy-dl is built with Zig 0.17 for arm64 (static), with `patches/blizzard-legacy-dl`:
 its name lookups go through the app (Android has no `/etc/resolv.conf`), and it's built
-position-independent. `testDebugUnitTest` also renders the screens to `app/build/reports/previews/`.
+position-independent. Libraries come from Google's copy of Maven Central first (`settings.gradle`), Maven Central's own host after it: that host turns busy build machines away (HTTP 429, which stopped builds 499 and 500). `testDebugUnitTest` also renders the screens to `app/build/reports/previews/`.
 `BLIZZ_REAL_GAMES=<dir>` points one test at real installations (`d2/`, `sc/`) to check the readers
 on Blizzard's own programs.
 
