@@ -531,7 +531,7 @@ public class Setups extends Scenario {
       probe.append(" iterations " + com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.CPathfindingProcessor.lastJobIterations + ";").append(got[0] == null ? " probe: no answer" : " probe route " + got[0].size() + " points, last " + (got[0].isEmpty() ? "-" : (int) got[0].get(got[0].size() - 1).x + "," + (int) got[0].get(got[0].size() - 1).y) + ";");
       return () -> probe + " wall of " + len + " " + bt + " 150 north of the units, goal 450 north of the centre;" + log;
     }),
-    c("Group march: N units (default 12) from the base to a far point, each one's progress", 2400, (s, p) -> {
+    c("Group march: N units (default 12) from the base to a far point, each one's progress", Integer.parseInt(System.getenv().getOrDefault("MFRAMES", "2400")), (s, p) -> {
       final int N = Integer.parseInt(System.getenv().getOrDefault("N", "12"));
       var grid = s.getPathingGrid(); final float cxm = (grid.getWorldX(0) + grid.getWorldX(grid.getWidth() - 1)) / 2, cym = (grid.getWorldY(0) + grid.getWorldY(grid.getHeight() - 1)) / 2;
       final String[] gs = System.getenv().getOrDefault("GOAL", "").split(",");
@@ -544,7 +544,7 @@ public class Setups extends Scenario {
       final float[][] last = new float[N][2]; for (int i = 0; i < N; i++) { last[i][0] = fs[i].getX(); last[i][1] = fs[i].getY(); }
       final int[] idle = new int[N]; final int[] arrivedAt = new int[N]; java.util.Arrays.fill(arrivedAt, -1);
       final StringBuilder log = new StringBuilder(); final int t0 = s.getGameTurnTick();
-      for (int k = 1; k <= 76; k++) { final int kk = k; new Later() { public void onFire(CSimulation sim) {
+      for (int k = 1; k <= Integer.parseInt(System.getenv().getOrDefault("MSTEPS", "76")); k++) { final int kk = k; new Later() { public void onFire(CSimulation sim) {
         int moving = 0, stood = 0; double sum = 0;
         for (int i = 0; i < N; i++) { double d = Math.hypot(fs[i].getX() - gx, fs[i].getY() - gy); sum += d;
           double step = Math.hypot(fs[i].getX() - last[i][0], fs[i].getY() - last[i][1]); last[i][0] = fs[i].getX(); last[i][1] = fs[i].getY();

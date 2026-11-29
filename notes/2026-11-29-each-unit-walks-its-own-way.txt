@@ -1,0 +1,1 @@
+Units no longer stand still after an order: each one finds its own route about three times faster and walks around trees instead of stopping.

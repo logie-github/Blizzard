@@ -1,0 +1,166 @@
+--- a/core/src/com/etheller/warsmash/viewer5/handlers/w3x/simulation/behaviors/CBehaviorMove.java
++++ b/core/src/com/etheller/warsmash/viewer5/handlers/w3x/simulation/behaviors/CBehaviorMove.java
+@@ -74,6 +74,7 @@
+ 		this.firstUpdate = true;
+ 		this.pathfindingFailedGiveUp = false;
+ 		this.giveUpUntilTurnTick = 0;
++		this.slideTicks = 0;
+ 	}
+ 
+ 	private void internalResetMove(final int highlightOrderId, final CUnit followUnit) {
+@@ -89,6 +90,7 @@
+ 		this.firstUpdate = true;
+ 		this.pathfindingFailedGiveUp = false;
+ 		this.giveUpUntilTurnTick = 0;
++		this.slideTicks = 0;
+ 	}
+ 
+ 	@Override
+@@ -266,6 +268,7 @@
+ 						}
+ 						else {
+ 							final Vector2 removed = this.path.remove(0);
++							this.slideTicks = 0;
+ 							final boolean emptyPath = this.path.isEmpty();
+ 							if (emptyPath) {
+ 								if (this.followUnit != null) {
+@@ -320,6 +323,31 @@
+ 						}
+ 					}
+ 				}
++				else if ((travelDistance <= Math.max(16f, collisionSize)) && !walkingAheadOfRoute && (this.followUnit == null)) {
++					// Blizzard launcher: the point the unit is walking to lies where a unit of its size can't stand (a
++					// route's corner beside a tree or a cliff), and it is already beside it: the point counts as
++					// reached. It stood there asking for new routes, again and again.
++					this.slideTicks = 0;
++					if ((this.path == null) || this.path.isEmpty()) {
++						onMoveGiveUp(simulation);
++						return this.unit.pollNextOrderBehavior(simulation);
++					}
++					this.path.remove(0);
++					this.unit.getUnitAnimationListener().playWalkAnimation(false, this.unit.getSpeed(), true);
++					this.wasWithinPropWindow = true;
++					return this;
++				}
++				else if (slideToward(simulation, pathingGrid, worldCollision, movementType, collisionSize, prevX, prevY,
++						currentTargetX, currentTargetY, (float) Math.min(speedTick, travelDistance))) {
++					// Blizzard launcher: the step along the unit's facing touched a tree, a cliff or a building's corner;
++					// it went on straight at its next point, or along the obstacle, instead of standing for a new route.
++					if (walkingAheadOfRoute) {
++						this.movedAheadOfRoute = true;
++					}
++					this.unit.getUnitAnimationListener().playWalkAnimation(false, this.unit.getSpeed(), true);
++					this.wasWithinPropWindow = true;
++					return this;
++				}
+ 				else {
+ 					if (this.followUnit != null) {
+ 						this.target.x = this.followUnit.getX();
+@@ -351,6 +379,58 @@
+ 		return this;
+ 	}
+ 
++	/**
++	 * Blizzard launcher: how many steps in a row a unit has gone round an obstacle without reaching its next point. Past
++	 * {@link #MAX_SLIDE_TICKS} (about 3 seconds) it stops trying and asks for a new route, as it did on the first touch.
++	 */
++	private int slideTicks = 0;
++	private static final int MAX_SLIDE_TICKS = (int) (3 / WarsmashConstants.SIMULATION_STEP_TIME);
++
++	/**
++	 * Blizzard launcher: a step the unit's facing could not take, tried straight at its next point, then along each of
++	 * the two axes (sliding along a tree line or a cliff), taking the first that is open and brings it nearer that
++	 * point. The unit's facing still turns toward the point as before.
++	 */
++	private boolean slideToward(final CSimulation simulation, final PathingGrid pathingGrid,
++			final CWorldCollision worldCollision, final MovementType movementType, final float collisionSize,
++			final float x, final float y, final float tx, final float ty, final float step) {
++		if ((movementType == null) || (step <= 0.01f) || (this.slideTicks >= MAX_SLIDE_TICKS)) {
++			return false;
++		}
++		final float dx = tx - x;
++		final float dy = ty - y;
++		final float distance = (float) Math.sqrt((dx * dx) + (dy * dy));
++		if (distance <= 0.01f) {
++			return false;
++		}
++		final float[][] tries = { { (dx / distance) * step, (dy / distance) * step }, { Math.signum(dx) * step, 0 },
++				{ 0, Math.signum(dy) * step } };
++		for (final float[] t : tries) {
++			if ((t[0] == 0) && (t[1] == 0)) {
++				continue;
++			}
++			final float nx = x + t[0];
++			final float ny = y + t[1];
++			final double nearer = distance - Math.hypot(tx - nx, ty - ny);
++			if (nearer < (step * 0.2f)) {
++				continue;
++			}
++			if (!pathingGrid.isPathable(nx, ny, movementType, collisionSize)) {
++				continue;
++			}
++			tempRect.set(this.unit.getCollisionRectangle());
++			tempRect.setCenter(nx, ny);
++			if (worldCollision.intersectsAnythingOtherThanFriends(tempRect, this.unit, null, movementType, false,
++					this.unit.getPlayerIndex())) {
++				continue;
++			}
++			this.unit.setPoint(nx, ny, worldCollision, simulation.getRegionManager());
++			this.slideTicks++;
++			return true;
++		}
++		return false;
++	}
++
+ 	private boolean movedAheadOfRoute = false;
+ 	private final boolean disableAheadOfRoute = false;
+ 
+@@ -438,6 +518,7 @@
+ 
+ 	public void pathFound(final List<Vector2> waypoints, final CSimulation simulation) {
+ 		this.pathfindingActive = false;
++		this.slideTicks = 0;
+ 
+ 		final float prevX = this.unit.getX();
+ 		final float prevY = this.unit.getY();
+@@ -483,8 +564,8 @@
+ 					totalPathDistance += nextPossiblePathElement.dst(lastX, lastY);
+ 					if ((totalPathDistance < (1.15
+ 							* nextPossiblePathElement.dst(smoothingGroupStartX, smoothingGroupStartY)))
+-							&& pathingGrid.isPathable((smoothingGroupStartX + nextPossiblePathElement.x) / 2,
+-							(smoothingGroupStartY + nextPossiblePathElement.y) / 2, movementType)) {
++							&& openLine(pathingGrid, movementType, collisionSize, smoothingGroupStartX,
++									smoothingGroupStartY, nextPossiblePathElement.x, nextPossiblePathElement.y)) {
+ 						if (smoothingStartIndex == -1) {
+ 							smoothingStartIndex = i;
+ 						}
+--- a/core/src/com/etheller/warsmash/viewer5/handlers/w3x/simulation/pathing/CPathfindingProcessor.java
++++ b/core/src/com/etheller/warsmash/viewer5/handlers/w3x/simulation/pathing/CPathfindingProcessor.java
+@@ -565,6 +565,15 @@
+ 			while (!job.openSet.isEmpty()) {
+ //				CPathingNode current = job.openSet.poll();
+ 				CNode current = job.openSet.poll();
++				// Blizzard launcher: a node is queued as a copy of what the store held then (findNode makes a new
++				// object each time), so the queue's "contains" never found one and a node got a copy for every time
++				// its score improved. A copy whose score has since been beaten is skipped here: it was searched again
++				// from its old score and, worse, written back over the better one.
++				final CNode stored = findNode(processorIndex, current.getFromCornerNodes(), current.getPositionI(),
++						current.getPositionJ());
++				if ((stored.getPathfindJobId() == this.pathfindJobId) && (stored.getG() < current.getG())) {
++					continue;
++				}
+ 				current.touch(this.pathfindJobId);
+ 				setNode(processorIndex,current);
+ 				// Blizzard launcher: the explored node nearest the goal, reached without crossing a wall, for a search
+@@ -675,9 +684,8 @@
+ 
+ 							setNode(processorIndex,neighbor);
+ 
+-							if (!job.openSet.contains(neighbor)) {
+-								job.openSet.add(neighbor);
+-							}
++							// (each improvement queues a copy; the beaten ones are skipped when they come out)
++							job.openSet.add(neighbor);
+ 						}
+ 					}
+ 				}

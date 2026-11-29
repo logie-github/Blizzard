@@ -61,7 +61,7 @@ public class Main {
             mapScreen = ms;
             if (viewer == null) { Field f = WarsmashGdxMapScreen.class.getDeclaredField("viewer"); f.setAccessible(true); viewer = (War3MapViewer) f.get(ms); System.err.println("RIG: map screen at frame " + frame[0]); }
             mapFrames++;
-            if (sc.frame(viewer, mapFrames)) { System.err.println("RIG: scenario done"); profileDump.run(); System.out.flush(); System.err.flush(); Runtime.getRuntime().halt(sc.failed ? 1 : 0); }
+            if (sc.frame(viewer, mapFrames)) { System.err.println("RIG: scenario done"); profileDump.run(); if (System.getenv("JFRDUMP") != null) { try { for (var r : jdk.jfr.FlightRecorder.getFlightRecorder().getRecordings()) r.dump(java.nio.file.Path.of(System.getenv("JFRDUMP"))); } catch (Exception e) { e.printStackTrace(); } } System.out.flush(); System.err.flush(); Runtime.getRuntime().halt(sc.failed ? 1 : 0); }
           }
           if (frame[0] > 200000) { System.err.println("RIG: timeout"); Runtime.getRuntime().halt(3); }
         } catch (Throwable t) { t.printStackTrace(); Runtime.getRuntime().halt(2); }
