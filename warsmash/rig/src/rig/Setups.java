@@ -531,6 +531,32 @@ public class Setups extends Scenario {
       probe.append(" iterations " + com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.CPathfindingProcessor.lastJobIterations + ";").append(got[0] == null ? " probe: no answer" : " probe route " + got[0].size() + " points, last " + (got[0].isEmpty() ? "-" : (int) got[0].get(got[0].size() - 1).x + "," + (int) got[0].get(got[0].size() - 1).y) + ";");
       return () -> probe + " wall of " + len + " " + bt + " 150 north of the units, goal 450 north of the centre;" + log;
     }),
+    c("Group march: N units (default 12) from the base to a far point, each one's progress", 2400, (s, p) -> {
+      final int N = Integer.parseInt(System.getenv().getOrDefault("N", "12"));
+      var grid = s.getPathingGrid(); final float cxm = (grid.getWorldX(0) + grid.getWorldX(grid.getWidth() - 1)) / 2, cym = (grid.getWorldY(0) + grid.getWorldY(grid.getHeight() - 1)) / 2;
+      final String[] gs = System.getenv().getOrDefault("GOAL", "").split(",");
+      final float gx = gs.length == 2 ? Float.parseFloat(gs[0]) : (2 * cxm - p[0]), gy = gs.length == 2 ? Float.parseFloat(gs[1]) : (2 * cym - p[1]);
+      final String type = System.getenv().getOrDefault("UTYPE", "hfoo");
+      CUnit[] fs = new CUnit[N]; for (int i = 0; i < N; i++) fs[i] = unit(s, type, 0, p[0] + (i % 4) * 60, p[1] - 100 - (i / 4) * 60);
+      final double d0 = Math.hypot(gx - p[0], gy - p[1]);
+      final int jobs0 = com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.CPathfindingProcessor.jobsFinished;
+      for (CUnit f : fs) f.order(s, OrderIds.move, new AbilityPointTarget(gx, gy));
+      final float[][] last = new float[N][2]; for (int i = 0; i < N; i++) { last[i][0] = fs[i].getX(); last[i][1] = fs[i].getY(); }
+      final int[] idle = new int[N]; final int[] arrivedAt = new int[N]; java.util.Arrays.fill(arrivedAt, -1);
+      final StringBuilder log = new StringBuilder(); final int t0 = s.getGameTurnTick();
+      for (int k = 1; k <= 76; k++) { final int kk = k; new Later() { public void onFire(CSimulation sim) {
+        int moving = 0, stood = 0; double sum = 0;
+        for (int i = 0; i < N; i++) { double d = Math.hypot(fs[i].getX() - gx, fs[i].getY() - gy); sum += d;
+          double step = Math.hypot(fs[i].getX() - last[i][0], fs[i].getY() - last[i][1]); last[i][0] = fs[i].getX(); last[i][1] = fs[i].getY();
+          boolean ordered = fs[i].getCurrentBehavior() instanceof com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorMove;
+          if (arrivedAt[i] < 0 && !ordered) arrivedAt[i] = sim.getGameTurnTick() - t0;
+          if (ordered && step < 5) { stood++; idle[i]++; } else if (ordered) moving++; }
+        if (kk % 4 == 0) log.append(" t=").append(kk / 2).append("s moving ").append(moving).append(" standing ").append(stood).append(" mean ").append((int) (sum / N)).append(';');
+      } }.go(s, k * 0.5f); }
+      return () -> { StringBuilder b = new StringBuilder("goal " + (int) gx + "," + (int) gy + " " + (int) d0 + " away, pathable " + grid.isPathable(gx, gy, com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.MovementType.FOOT, 16) + "; searches " + (com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.CPathfindingProcessor.jobsFinished - jobs0) + "; ended at (ticks, left to go, half-seconds stood while ordered):");
+        for (int i = 0; i < N; i++) b.append(' ').append(arrivedAt[i]).append('/').append((int) Math.hypot(fs[i].getX() - gx, fs[i].getY() - gy)).append('/').append(idle[i]);
+        return b + ";" + log; };
+    }),
     c("Siege minimum range: catapults on a footman beside them and one far off", 700, (s, p) -> {
       CUnit c1 = unit(s, "ocat", 0, p[0], p[1]), c2 = unit(s, "ocat", 0, p[0] - 3000, p[1] - 1500);
       CUnit near = unit(s, "hfoo", 1, p[0] + 60, p[1]), far = unit(s, "hfoo", 1, p[0] - 2300, p[1] - 1500);
