@@ -1,0 +1,8 @@
+<Bindings>
+	<Binding name="NPCHAT_TOGGLE" header="NPCHAT" category="ADDONS">
+		NonPlayerChat_Toggle()
+	</Binding>
+	<Binding name="NPCHAT_TALK" category="ADDONS">
+		NonPlayerChat_TalkToTarget()
+	</Binding>
+</Bindings>

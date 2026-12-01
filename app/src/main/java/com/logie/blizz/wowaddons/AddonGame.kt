@@ -141,8 +141,9 @@ object WowAddonGames {
         libraryId = "wow",
         flavor = Warperia.Flavor.WOTLK,
         interfaceVersion = WRATH_INTERFACE,
-        // The touch controls' own add-on is the app's, not the user's to manage.
-        ownFolders = setOf(TouchAddon.FOLDER.lowercase()),
+        // The touch controls' own add-on and Non-Player Chat are the app's, not the user's to manage (Non-Player Chat's
+        // own Options page turns its parts off).
+        ownFolders = setOf(TouchAddon.FOLDER.lowercase(), com.logie.blizz.wowinput.NonPlayerChatAddon.FOLDER.lowercase()),
         clientOf = { root -> WowPlay.clientFolder(root) },
         isClient = { WowClientSetup.hasClient(it) },
         noClientText = "Import Wrath+ first (Games): add-ons go in its client.",

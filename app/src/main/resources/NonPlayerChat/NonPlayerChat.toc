@@ -1,0 +1,11 @@
+## Interface: 30300
+## Title: Non-Player Chat
+## Notes: Talk, befriend, flirt and marry the people of Azeroth. Every NPC gets a Speak topic; a relationship journal and a questline from hello to wedding. Skins itself to ElvUI.
+## Author: Blizzard launcher
+## Version: 1.0
+## SavedVariables: NonPlayerChatDB
+## SavedVariablesPerCharacter: NonPlayerChatCharDB
+## OptionalDeps: ElvUI, Tukui
+Data.lua
+Core.lua
+UI.lua

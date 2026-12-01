@@ -132,6 +132,8 @@ object WowClientSetup {
             touch.mkdirs()
             for ((name, content) in com.logie.blizz.wowinput.TouchAddon.files) writeWhole(File(touch, name), content)
         }
+        // Non-Player Chat, the app's role-playing add-on: Speak, Befriend and Flirt with the people of the world.
+        runCatching { com.logie.blizz.wowinput.NonPlayerChatAddon.install(client) }
         return Applied(written, "WTF/Config.wtf", clear)
     }
 
