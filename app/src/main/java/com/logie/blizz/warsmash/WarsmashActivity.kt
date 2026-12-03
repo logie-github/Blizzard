@@ -205,13 +205,19 @@ class WarsmashActivity : AndroidApplication() {
         Extensions.audio = object : AudioExtension {
             private val durations = WeakHashMap<Sound, Lazy<Float>>()
 
-            override fun loadSound(file: FileHandle): Sound = Gdx.audio.newSound(file).also { sound ->
+            // One player per file, under a memory ceiling (SoundCache): the engine asks for a sound on every CreateSound
+            // and never lets one go, which filled the phone's memory over a cutscene-heavy campaign.
+            private val cache = SoundCache { path -> Gdx.audio.newSound(Gdx.files.absolute(path)) }
+
+            override fun loadSound(file: FileHandle): Sound {
                 val path = file.file().absolutePath
-                durations[sound] = lazy { readSoundDuration(path) }
+                val sound = cache.get(path)
+                synchronized(durations) { durations.getOrPut(sound) { lazy { readSoundDuration(path) } } }
+                return sound
             }
 
             override fun getDuration(sound: Sound?): Float =
-                if (sound == null) 1f else durations[sound]?.value ?: 2f
+                if (sound == null) 1f else synchronized(durations) { durations[sound] }?.value ?: 2f
 
             override fun play(buffer: Sound, volume: Float, pitch: Float, x: Float, y: Float, z: Float, is3dSound: Boolean, maxDistance: Float, refDistance: Float, looping: Boolean): Long =
                 if (looping) buffer.loop(volume, pitch, 0f) else buffer.play(volume, pitch, 0f)

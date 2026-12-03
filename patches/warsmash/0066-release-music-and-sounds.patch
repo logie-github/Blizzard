@@ -1,0 +1,193 @@
+--- a/core/src/com/etheller/warsmash/viewer5/handlers/w3x/ui/MusicPlayerLibGDX.java
++++ b/core/src/com/etheller/warsmash/viewer5/handlers/w3x/ui/MusicPlayerLibGDX.java
+@@ -14,7 +14,11 @@
+ 
+ public class MusicPlayerLibGDX implements MusicPlayer {
+ 	private static final float GAME_MSECS_DIVISOR = 1000f;
+-	private Music[] currentMusics;
++	// Blizzard launcher: only the track playing is open (a MediaPlayer on the phone), and it is disposed when the next
++	// one starts or the list changes. The player opened every track of a list at once and never released any, so each
++	// music change in a cutscene-heavy campaign left a set of MediaPlayers and their buffers behind.
++	private String[] currentTracks;
++	private Music currentMusic;
+ 	private int currentMusicIndex;
+ 	private boolean currentMusicRandomizeIndex;
+ 	private boolean currentMusicActive;
+@@ -33,43 +37,70 @@
+ 	@Override
+ 	public void update() {
+ 		if (this.currentMusicActive) {
+-			if (this.currentMusics == null) {
++			if (this.currentTracks == null) {
+ 				playDefaultMusic();
+ 			}
+-			if (this.currentMusics != null) {
+-				if ((this.currentMusics[this.currentMusicIndex] != null)
+-						&& !this.currentMusics[this.currentMusicIndex].isPlaying()) {
+-					if (this.currentMusicRandomizeIndex) {
+-						this.currentMusicIndex = (int) (Math.random() * this.currentMusics.length);
+-					}
+-					else {
+-						this.currentMusicIndex = (this.currentMusicIndex + 1) % this.currentMusics.length;
+-					}
+-					if (this.currentMusics[this.currentMusicIndex] != null) {
+-						this.currentMusics[this.currentMusicIndex].play();
+-					}
++			if ((this.currentTracks != null) && (this.currentTracks.length > 0)
++					&& ((this.currentMusic == null) || !this.currentMusic.isPlaying())) {
++				if (this.currentMusicRandomizeIndex) {
++					this.currentMusicIndex = (int) (Math.random() * this.currentTracks.length);
+ 				}
++				else {
++					this.currentMusicIndex = (this.currentMusicIndex + 1) % this.currentTracks.length;
++				}
++				final Music next = openTrack(this.currentMusicIndex);
++				if (next != null) {
++					next.play();
++				}
++			}
++		}
++	}
++
++	/** Disposes the track that was open and opens track [index], or leaves none open when it can't be. */
++	private Music openTrack(final int index) {
++		releaseMusic();
++		if ((this.currentTracks == null) || (index < 0) || (index >= this.currentTracks.length)) {
++			return null;
++		}
++		try {
++			final Music music = AudioLoaderKt
++					.loadMusic(new DataSourceFileHandle(this.dataSource, this.currentTracks[index]));
++			music.setVolume(this.volume);
++			this.currentMusic = music;
++		}
++		catch (final RuntimeException e) {
++			this.currentMusic = null;
++		}
++		return this.currentMusic;
++	}
++
++	private void releaseMusic() {
++		final Music old = this.currentMusic;
++		this.currentMusic = null;
++		if (old != null) {
++			try {
++				old.stop();
++			}
++			catch (final RuntimeException e) {
++				// already gone
+ 			}
++			old.dispose();
+ 		}
+ 	}
+ 
+ 	@Override
+ 	public void setMusicPosition(int positionMSecs) {
+-		if (this.currentMusics != null) {
+-			if (this.currentMusics[this.currentMusicIndex] != null) {
+-				this.currentMusics[this.currentMusicIndex].setPosition(positionMSecs / GAME_MSECS_DIVISOR);
+-			}
++		if (this.currentMusic != null) {
++			this.currentMusic.setPosition(positionMSecs / GAME_MSECS_DIVISOR);
+ 		}
+ 	}
+ 
+ 	@Override
+ 	public void stopMusic() {
+-		if (this.currentMusics != null) {
+-			for (final Music music : this.currentMusics) {
+-				if (music != null) {
+-					music.pause();
+-				}
+-			}
++		if (this.currentMusic != null) {
++			this.currentMusic.pause();
++		}
++		if (this.currentTracks != null) {
+ 			this.currentMusicActive = false;
+ 		}
+ 	}
+@@ -77,12 +108,8 @@
+ 	@Override
+ 	public void setVolume(int volume) {
+ 		final float volumeFloat = volume / 127f;
+-		if (this.currentMusics != null) {
+-			for (final Music music : this.currentMusics) {
+-				if (music != null) {
+-					music.setVolume(volumeFloat);
+-				}
+-			}
++		if (this.currentMusic != null) {
++			this.currentMusic.setVolume(volumeFloat);
+ 		}
+ 		this.volume = volumeFloat;
+ 	}
+@@ -108,6 +135,7 @@
+ 	@Override
+ 	public Music playMusicEx(String musicField, boolean random, int index, int fromMSecs, int fadeInMSecs) {
+ 		stopMusic();
++		releaseMusic();
+ 		if (musicField == null) {
+ 			return null;
+ 		}
+@@ -123,43 +151,31 @@
+ 			}
+ 			final String[] moreSplitMusics = musicPath.split(",");
+ 			for (final String finalSplitPath : moreSplitMusics) {
+-				musicPaths.add(finalSplitPath);
+-			}
+-		}
+-		final String[] musics = musicPaths.toArray(new String[musicPaths.size()]);
+-
+-		this.currentMusics = new Music[musics.length];
+-		int validMusicCount = 0;
+-		for (int i = 0; i < musics.length; i++) {
+-			if (this.dataSource.has(musics[i])) {
+-				final Music newMusic = AudioLoaderKt.loadMusic(new DataSourceFileHandle(this.dataSource, musics[i]));
+-				newMusic.setVolume(this.volume);
+-				this.currentMusics[i] = newMusic;
+-				validMusicCount++;
+-			}
+-		}
+-		if (this.currentMusics.length != validMusicCount) {
+-			final Music[] fixedList = new Music[validMusicCount];
+-			int fixedListIndex = 0;
+-			for (int i = 0; i < this.currentMusics.length; i++) {
+-				if (this.currentMusics[i] != null) {
+-					fixedList[fixedListIndex++] = this.currentMusics[i];
++				if (this.dataSource.has(finalSplitPath)) {
++					musicPaths.add(finalSplitPath);
+ 				}
+ 			}
+-			this.currentMusics = fixedList;
++		}
++		this.currentTracks = musicPaths.toArray(new String[musicPaths.size()]);
++		this.currentMusicRandomizeIndex = random;
++		if (this.currentTracks.length == 0) {
++			this.currentMusicIndex = 0;
++			return null;
+ 		}
+ 		if (random) {
+-			index = (int) (Math.random() * this.currentMusics.length);
++			index = (int) (Math.random() * this.currentTracks.length);
++		}
++		if ((index < 0) || (index >= this.currentTracks.length)) {
++			index = 0;
+ 		}
+ 		this.currentMusicIndex = index;
+-		this.currentMusicRandomizeIndex = random;
+-		if (this.currentMusics[index] != null) {
+-			this.currentMusics[index].play();
++		final Music music = openTrack(index);
++		if (music != null) {
++			music.play();
+ 			if (fromMSecs != 0) {
+-				this.currentMusics[index].setPosition(fromMSecs / GAME_MSECS_DIVISOR);
++				music.setPosition(fromMSecs / GAME_MSECS_DIVISOR);
+ 			}
+-			return this.currentMusics[index];
+ 		}
+-		return null;
++		return music;
+ 	}
+ }
